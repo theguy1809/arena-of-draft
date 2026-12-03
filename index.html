@@ -5009,6 +5009,23 @@
       if (ft.life <= 0) floatingTexts.splice(i, 1);
     }
 
+    // Update VFX effect life and remove expired
+    for (let i = slashEffects.length - 1; i >= 0; i--) {
+      slashEffects[i].life -= dt;
+      if (slashEffects[i].life <= 0) slashEffects.splice(i, 1);
+    }
+    for (let i = skillVfx.length - 1; i >= 0; i--) {
+      skillVfx[i].life -= dt;
+      if (skillVfx[i].life <= 0) skillVfx.splice(i, 1);
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) particles.splice(i, 1);
+    }
+
     // Clear và render canvas chỉ khi game đang chơi
     ctx.clearRect(0, 0, viewWidth, viewHeight);
     ctx.save();
