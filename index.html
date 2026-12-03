@@ -4973,6 +4973,10 @@
         grantPlayerXP(5);
       }
 
+      // Camera follow player
+      gameState.camera.x = Math.max(0, Math.min(WORLD.width - viewWidth, player.x - viewWidth / 2));
+      gameState.camera.y = Math.max(0, Math.min(WORLD.height - viewHeight, player.y - viewHeight / 2));
+
       if (mp.mode !== 'client') {
         gameState.waveTimer += dt;
         if (gameState.waveTimer >= gameState.waveInterval) {
@@ -4995,6 +4999,14 @@
       updateMonsters(dt);
       resolveUnitSeparations();
       broadcastNetworkSync(dt);
+    }
+
+    // Update floating text life and remove expired
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+      const ft = floatingTexts[i];
+      ft.y += ft.vy * dt;
+      ft.life -= dt;
+      if (ft.life <= 0) floatingTexts.splice(i, 1);
     }
 
     // Clear và render canvas chỉ khi game đang chơi
