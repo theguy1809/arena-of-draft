@@ -1170,7 +1170,6 @@
   ] : [];
 
   const PEER_CONFIG = {
-    debug: 1,
     config: {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -1325,7 +1324,7 @@
     }
 
     const shortCode = String(Math.floor(1000 + Math.random() * 9000));
-    const peerId = ROOM_PREFIX + shortCode;
+    const peerId = shortCode;
     mp.mode = 'host';
     mp.roomCode = shortCode;
     setMpStatus('⏳ Đang khởi tạo phòng...', '#f8fafc');
@@ -4952,49 +4951,53 @@
     const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000);
     lastTimestamp = timestamp;
 
-    if (!gameState.gameOver) {
-      if (gameState.started) {
-        gameState.time += dt;
-        gameState.goldTickTimer += dt;
-        if (gameState.goldTickTimer >= 1.0) {
-          gameState.goldTickTimer -= 1.0;
-          player.gold += Math.round(6 * getGoldMultiplier(player.team));
-          grantPlayerXP(5);
-        }
-
-        if (mp.mode !== 'client') {
-          gameState.waveTimer += dt;
-          if (gameState.waveTimer >= gameState.waveInterval) {
-            gameState.waveTimer = 0;
-            spawnMinionWavesAllLanes();
-          }
-        }
-
-        if (gameState.bannerTimer > 0) {
-          gameState.bannerTimer -= dt;
-          if (gameState.bannerTimer <= 0) document.getElementById('bannerAnnounce').style.opacity = '0';
-        }
-
-        updatePlayer(dt);
-        processAutoBuild(dt);
-        updateRemotePlayers(dt);
-        updateAiHeroes(dt);
-        updateMinions(dt);
-        updateStructures(dt);
-        updateMonsters(dt);
-        resolveUnitSeparations();
-        broadcastNetworkSync(dt);
+    // NÊN SKIP RENDERING trên main menu/hero selection (chưa bắt đầu trận)
+    // Chỉ render khi game đã started để tránh lag màn hình chọn tướng
+    if (!gameState.started || gameState.gameOver) {
+      // Vẫn chạy requestAnimationFrame nhưng không render gì
+      if (!gameState.started) {
+        // Chỉ cần duy trì UI responsiveness, không render canvas тяжелый
+        ctx.clearRect(0, 0, viewWidth, viewHeight);
       }
-
-      for (let i = slashEffects.length - 1; i >= 0; i--) { slashEffects[i].life -= dt; if (slashEffects[i].life <= 0) slashEffects.splice(i, 1); }
-      for (let i = skillVfx.length - 1; i >= 0; i--) { skillVfx[i].life -= dt; if (skillVfx[i].life <= 0) skillVfx.splice(i, 1); }
-      for (let i = particles.length - 1; i >= 0; i--) { const pt = particles[i]; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt; if (pt.life <= 0) particles.splice(i, 1); }
-      for (let i = floatingTexts.length - 1; i >= 0; i--) { const ft = floatingTexts[i]; ft.y += ft.vy * dt; ft.life -= dt; if (ft.life <= 0) floatingTexts.splice(i, 1); }
-
-      gameState.camera.x = Math.max(0, Math.min(WORLD.width - viewWidth, player.x - viewWidth / 2));
-      gameState.camera.y = Math.max(0, Math.min(WORLD.height - viewHeight, player.y - viewHeight / 2));
+      requestAnimationFrame(gameLoop);
+      return;
     }
 
+    // Phần còn lại chỉ chạy khi game đã started (không có return ở trên)
+    if (!gameState.gameOver) {
+      gameState.time += dt;
+      gameState.goldTickTimer += dt;
+      if (gameState.goldTickTimer >= 1.0) {
+        gameState.goldTickTimer -= 1.0;
+        player.gold += Math.round(6 * getGoldMultiplier(player.team));
+        grantPlayerXP(5);
+      }
+
+      if (mp.mode !== 'client') {
+        gameState.waveTimer += dt;
+        if (gameState.waveTimer >= gameState.waveInterval) {
+          gameState.waveTimer = 0;
+          spawnMinionWavesAllLanes();
+        }
+      }
+
+      if (gameState.bannerTimer > 0) {
+        gameState.bannerTimer -= dt;
+        if (gameState.bannerTimer <= 0) document.getElementById('bannerAnnounce').style.opacity = '0';
+      }
+
+      updatePlayer(dt);
+      processAutoBuild(dt);
+      updateRemotePlayers(dt);
+      updateAiHeroes(dt);
+      updateMinions(dt);
+      updateStructures(dt);
+      updateMonsters(dt);
+      resolveUnitSeparations();
+      broadcastNetworkSync(dt);
+    }
+
+    // Clear và render canvas chỉ khi game đang chơi
     ctx.clearRect(0, 0, viewWidth, viewHeight);
     ctx.save();
     ctx.translate(-gameState.camera.x, -gameState.camera.y);
