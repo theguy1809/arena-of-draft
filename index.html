@@ -4307,6 +4307,125 @@
     ctx.fillRect(0, 0, viewWidth, viewHeight);
   }
 
+  // === HARDWARE ACCEL: pre-render the static world map once.
+  // renderMap() blits it in one drawImage instead of rebuilding dozens of
+  // strokes/gradients/roundRects every frame. Dynamic overlays (dashed river,
+  // units, effects) are drawn on top per frame. World is 3200x3200.
+  let _worldMapCanvas = null;
+  function buildWorldMap() {
+    const W = WORLD.width, H = WORLD.height;
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const g = off.getContext('2d');
+
+    // Grass tile (same 72x72 noise), baked over the whole world at the effective
+    // alpha the viewport used to apply (0.55) so the look is unchanged. World-locked
+    // tile origin (correct: grass stays in world space as the camera moves).
+    const tile = document.createElement('canvas'); tile.width = 72; tile.height = 72;
+    const tg = tile.getContext('2d');
+    for (let i = 0; i < 130; i++) {
+      const x = Math.random() * 72, y = Math.random() * 72;
+      const r = Math.random();
+      tg.fillStyle = r > 0.6 ? 'rgba(190,225,180,0.055)' : 'rgba(0,22,12,0.075)';
+      tg.fillRect(x, y, 1 + Math.random() * 2.2, 1 + Math.random() * 2.2);
+    }
+    const pattern = g.createPattern(tile, 'repeat');
+    g.globalAlpha = 0.55;
+    g.fillStyle = pattern;
+    g.fillRect(0, 0, W, H);
+    g.globalAlpha = 1;
+
+    // River base layers (static) — the animated dashed overlay stays in renderMap.
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(90,200,255,0.10)'; g.lineWidth = 262;
+    g.beginPath(); g.moveTo(250, 250); g.lineTo(2950, 2950); g.stroke();
+    const river = g.createLinearGradient(250, 250, 2950, 2950);
+    river.addColorStop(0, '#1b4f66'); river.addColorStop(0.5, '#2a7ea0'); river.addColorStop(1, '#1b4f66');
+    g.strokeStyle = river; g.lineWidth = 230;
+    g.beginPath(); g.moveTo(250, 250); g.lineTo(2950, 2950); g.stroke();
+    g.strokeStyle = 'rgba(120,220,255,0.16)'; g.lineWidth = 175;
+    g.beginPath(); g.moveTo(250, 250); g.lineTo(2950, 2950); g.stroke();
+
+    // Lane paths (all static layers)
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const laneName of ['top', 'mid', 'bot']) {
+      const pts = LANE_PATHS[laneName];
+      const tracePath = () => { g.beginPath(); g.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y); };
+      g.strokeStyle = 'rgba(0,0,0,0.30)'; g.lineWidth = 205; tracePath(); g.stroke();
+      g.strokeStyle = '#6b5f45'; g.lineWidth = 195; tracePath(); g.stroke();
+      const laneGrad = g.createLinearGradient(pts[0].x, pts[0].y, pts[pts.length - 1].x, pts[pts.length - 1].y);
+      laneGrad.addColorStop(0, '#4a4436'); laneGrad.addColorStop(0.5, '#3b3d45'); laneGrad.addColorStop(1, '#4a4436');
+      g.strokeStyle = laneGrad; g.lineWidth = 170; tracePath(); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.06)'; g.lineWidth = 150; tracePath(); g.stroke();
+    }
+
+    // Bases (static glow + fill + stroke)
+    const blueGlow = g.createRadialGradient(WORLD.blueBase.x, WORLD.blueBase.y, 40, WORLD.blueBase.x, WORLD.blueBase.y, 300);
+    blueGlow.addColorStop(0, 'rgba(120,180,255,0.28)'); blueGlow.addColorStop(1, 'rgba(120,180,255,0)');
+    g.fillStyle = blueGlow; g.beginPath(); g.arc(WORLD.blueBase.x, WORLD.blueBase.y, 300, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#263447'; g.beginPath(); g.arc(WORLD.blueBase.x, WORLD.blueBase.y, 260, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#e2e8f0'; g.lineWidth = 4; g.stroke();
+    const redGlow = g.createRadialGradient(WORLD.redBase.x, WORLD.redBase.y, 40, WORLD.redBase.x, WORLD.redBase.y, 300);
+    redGlow.addColorStop(0, 'rgba(255,120,120,0.24)'); redGlow.addColorStop(1, 'rgba(255,120,120,0)');
+    g.fillStyle = redGlow; g.beginPath(); g.arc(WORLD.redBase.x, WORLD.redBase.y, 300, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#3f2329'; g.beginPath(); g.arc(WORLD.redBase.x, WORLD.redBase.y, 260, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#94a3b8'; g.lineWidth = 4; g.stroke();
+
+    // Walls (all, no culling needed in the static layer)
+    for (const w of WALLS) {
+      const wallGrad = g.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
+      wallGrad.addColorStop(0, '#3a4a44'); wallGrad.addColorStop(1, '#202a27');
+      g.fillStyle = wallGrad; g.beginPath(); g.roundRect(w.x, w.y, w.w, w.h, 22); g.fill();
+      g.strokeStyle = '#4d6b60'; g.lineWidth = 3; g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1.5;
+      g.beginPath(); g.roundRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6, 20); g.stroke();
+    }
+
+    // Bushes (all)
+    for (const b of BUSHES) {
+      const bushGrad = g.createRadialGradient(b.x + b.w / 2, b.y + b.h / 2, 4, b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h) / 1.3);
+      bushGrad.addColorStop(0, '#1c4130'); bushGrad.addColorStop(1, '#0e2417');
+      g.fillStyle = bushGrad; g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 16); g.fill();
+      g.strokeStyle = '#3a7d55'; g.lineWidth = 2; g.stroke();
+    }
+
+    // Map decor (trees + rocks) — all
+    for (const d of mapDecor) {
+      if (d.type === 'tree') {
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(d.x+5, d.y+8, d.r*1.1, d.r*.65, 0, 0, Math.PI*2); g.fill();
+        g.fillStyle = '#594a35'; g.fillRect(d.x-4, d.y-2, 8, d.r*.9);
+        const greens = ['#234c35','#2d6240','#376f48'];
+        g.fillStyle = greens[Math.floor(d.shade*greens.length)];
+        g.beginPath(); g.arc(d.x, d.y-d.r*.2, d.r, 0, Math.PI*2); g.fill();
+      } else if (d.type === 'rock') {
+        g.fillStyle = d.shade>.5 ? '#59665f' : '#4d5a57';
+        g.beginPath(); g.arc(d.x, d.y, d.r*.8, 0, Math.PI*2); g.fill();
+      }
+    }
+
+    _worldMapCanvas = off;
+  }
+
+  // === HARDWARE ACCEL: pre-render the minimap frame + background once (static).
+  // renderMinimap() blits it and only repaints the dynamic dots when dirty.
+  let _mmFrameCanvas = null;
+  function buildMinimapFrame() {
+    const mapSize = 180;
+    const off = document.createElement('canvas');
+    off.width = mapSize + 10; off.height = mapSize + 10;
+    const g = off.getContext('2d');
+    g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 12;
+    g.fillStyle = 'rgba(11, 17, 26, 0.92)';
+    g.beginPath(); g.roundRect(0, 0, mapSize + 10, mapSize + 10, 10); g.fill();
+    g.strokeStyle = 'rgba(148,163,184,0.5)'; g.lineWidth = 1.5;
+    g.beginPath(); g.roundRect(0, 0, mapSize + 10, mapSize + 10, 10); g.stroke();
+    const mmg = g.createLinearGradient(0, 0, mapSize + 10, mapSize + 10);
+    mmg.addColorStop(0, '#1b3327'); mmg.addColorStop(1, '#142a20');
+    g.fillStyle = mmg; g.fillRect(5, 5, mapSize, mapSize);
+    _mmFrameCanvas = off;
+  }
+
   function renderMapDecor() {
     const cx = gameState.camera.x, cy = gameState.camera.y;
     const left = cx - 50, right = cx + viewWidth + 50, top = cy - 50, bottom = cy + viewHeight + 50;
@@ -4334,74 +4453,19 @@
     ctx.fillStyle = ground;
     ctx.fillRect(camX, camY, viewWidth, viewHeight);
 
-    ctx.save();
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = getGrassPattern();
-    ctx.fillRect(camX, camY, viewWidth, viewHeight);
-    ctx.restore();
+    // One GPU blit of the pre-rendered static world layer (grass + lanes + river +
+    // bases + walls + bushes + decor). Replaces ~40 per-frame strokes/gradients.
+    ctx.drawImage(_worldMapCanvas, 0, 0);
 
+    // Animated dashed river overlay — kept per-frame so the flow animation survives.
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(90,200,255,0.10)'; ctx.lineWidth = 262;
-    ctx.beginPath(); ctx.moveTo(250, 250); ctx.lineTo(2950, 2950); ctx.stroke();
-    const river = ctx.createLinearGradient(250, 250, 2950, 2950);
-    river.addColorStop(0, '#1b4f66'); river.addColorStop(0.5, '#2a7ea0'); river.addColorStop(1, '#1b4f66');
-    ctx.strokeStyle = river; ctx.lineWidth = 230;
-    ctx.beginPath(); ctx.moveTo(250, 250); ctx.lineTo(2950, 2950); ctx.stroke();
-    ctx.strokeStyle = 'rgba(120,220,255,0.16)'; ctx.lineWidth = 175;
-    ctx.beginPath(); ctx.moveTo(250, 250); ctx.lineTo(2950, 2950); ctx.stroke();
     ctx.setLineDash([40, 120]);
     ctx.lineDashOffset = -((gameState.time * 45) % 160);
     ctx.strokeStyle = 'rgba(210,245,255,0.20)'; ctx.lineWidth = 6;
     ctx.beginPath(); ctx.moveTo(250, 250); ctx.lineTo(2950, 2950); ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
-
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const laneName of ['top', 'mid', 'bot']) {
-      const pts = LANE_PATHS[laneName];
-      const tracePath = () => {
-        ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      };
-      ctx.strokeStyle = 'rgba(0,0,0,0.30)'; ctx.lineWidth = 205; tracePath(); ctx.stroke();
-      ctx.strokeStyle = '#6b5f45'; ctx.lineWidth = 195; tracePath(); ctx.stroke();
-      const laneGrad = ctx.createLinearGradient(pts[0].x, pts[0].y, pts[pts.length - 1].x, pts[pts.length - 1].y);
-      laneGrad.addColorStop(0, '#4a4436'); laneGrad.addColorStop(0.5, '#3b3d45'); laneGrad.addColorStop(1, '#4a4436');
-      ctx.strokeStyle = laneGrad; ctx.lineWidth = 170; tracePath(); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 150; tracePath(); ctx.stroke();
-    }
-
-    const blueGlow = ctx.createRadialGradient(WORLD.blueBase.x, WORLD.blueBase.y, 40, WORLD.blueBase.x, WORLD.blueBase.y, 300);
-    blueGlow.addColorStop(0, 'rgba(120,180,255,0.28)'); blueGlow.addColorStop(1, 'rgba(120,180,255,0)');
-    ctx.fillStyle = blueGlow; ctx.beginPath(); ctx.arc(WORLD.blueBase.x, WORLD.blueBase.y, 300, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#263447'; ctx.beginPath(); ctx.arc(WORLD.blueBase.x, WORLD.blueBase.y, 260, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 4; ctx.stroke();
-
-    const redGlow = ctx.createRadialGradient(WORLD.redBase.x, WORLD.redBase.y, 40, WORLD.redBase.x, WORLD.redBase.y, 300);
-    redGlow.addColorStop(0, 'rgba(255,120,120,0.24)'); redGlow.addColorStop(1, 'rgba(255,120,120,0)');
-    ctx.fillStyle = redGlow; ctx.beginPath(); ctx.arc(WORLD.redBase.x, WORLD.redBase.y, 300, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#3f2329'; ctx.beginPath(); ctx.arc(WORLD.redBase.x, WORLD.redBase.y, 260, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 4; ctx.stroke();
-
-    for (const w of WALLS) {
-      if (w.x + w.w < camX || w.x > camX + viewWidth || w.y + w.h < camY || w.y > camY + viewHeight) continue;
-      const wallGrad = ctx.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
-      wallGrad.addColorStop(0, '#3a4a44'); wallGrad.addColorStop(1, '#202a27');
-      ctx.fillStyle = wallGrad; ctx.beginPath(); ctx.roundRect(w.x, w.y, w.w, w.h, 22); ctx.fill();
-      ctx.strokeStyle = '#4d6b60'; ctx.lineWidth = 3; ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.roundRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6, 20); ctx.stroke();
-    }
-
-    for (const b of BUSHES) {
-      if (b.x + b.w < camX || b.x > camX + viewWidth || b.y + b.h < camY || b.y > camY + viewHeight) continue;
-      const bushGrad = ctx.createRadialGradient(b.x + b.w / 2, b.y + b.h / 2, 4, b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h) / 1.3);
-      bushGrad.addColorStop(0, '#1c4130'); bushGrad.addColorStop(1, '#0e2417');
-      ctx.fillStyle = bushGrad; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 16); ctx.fill();
-      ctx.strokeStyle = '#3a7d55'; ctx.lineWidth = 2; ctx.stroke();
-    }
-    renderMapDecor();
   }
 
   function drawHealthBar(x, y, width, height, hp, maxHp, fillColor, label = '', shieldHp = 0) {
@@ -4732,20 +4796,10 @@
     const padY = 58;
     const scale = mapSize / WORLD.width;
 
-    // Always draw the static frame + background once per session (cheap enough)
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 12;
-    ctx.fillStyle = 'rgba(11, 17, 26, 0.92)';
-    ctx.beginPath(); ctx.roundRect(padX - 5, padY - 5, mapSize + 10, mapSize + 10, 10); ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(148,163,184,0.5)'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.roundRect(padX - 5, padY - 5, mapSize + 10, mapSize + 10, 10); ctx.stroke();
+    // GPU blit of the pre-rendered static frame + background (was rebuilt every frame).
+    ctx.drawImage(_mmFrameCanvas, padX - 5, padY - 5);
 
-    const mmg = ctx.createLinearGradient(padX, padY, padX + mapSize, padY + mapSize);
-    mmg.addColorStop(0, '#1b3327'); mmg.addColorStop(1, '#142a20');
-    ctx.fillStyle = mmg; ctx.fillRect(padX, padY, mapSize, mapSize);
-
-    // Full redraw every 6 frames or when dirty
+    // Repaint dynamic dots only when something changed.
     if (_mmDirty || (gameState.time - _mmLastTime > 0.1)) {
       _mmLastTime = gameState.time;
       _mmDirty = false;
@@ -5135,6 +5189,8 @@
 
   setupHeroSelection();
   resetMatch();
+  buildMinimapFrame();
+  buildWorldMap();
   requestAnimationFrame(gameLoop);
 })();
 </script>
