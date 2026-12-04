@@ -1179,9 +1179,6 @@
       ]
     }
   };
-
-  // Prefix giúp phân biệt ID phòng; đây không phải cơ chế bảo mật.
-  const ROOM_PREFIX = 'NAMTRUNG-MOBA-2026-';
   let connectionTimeout = null;
   let peerOpenTimeout = null;
 
@@ -1322,16 +1319,14 @@
       setMpStatus('❌ Không tạo được phòng sau nhiều lần thử. Hãy bấm Tạo Phòng lại.', '#94a3b8');
       return;
     }
-
     const shortCode = String(Math.floor(1000 + Math.random() * 9000));
-    const peerId = shortCode;
     mp.mode = 'host';
     mp.roomCode = shortCode;
     setMpStatus('⏳ Đang khởi tạo phòng...', '#f8fafc');
 
     let peer;
     try {
-      peer = new Peer(peerId, PEER_CONFIG);
+      peer = new Peer(shortCode, PEER_CONFIG);
     } catch (err) {
       setMpStatus('❌ Không khởi tạo được PeerJS: ' + (err.message || 'unknown'), '#94a3b8');
       return;
@@ -1425,7 +1420,7 @@
 
     let peer;
     try {
-      peer = new Peer(PEER_CONFIG);
+      peer = new Peer(cleanCode, PEER_CONFIG);
     } catch (err) {
       setMpStatus('❌ Không khởi tạo được PeerJS: ' + (err.message || 'unknown'), '#94a3b8');
       return;
@@ -1445,7 +1440,7 @@
 
       let conn;
       try {
-        conn = peer.connect(ROOM_PREFIX + cleanCode, { reliable: true });
+        conn = peer.connect(cleanCode, { reliable: true });
       } catch (err) {
         setMpStatus('❌ Không gửi được yêu cầu vào phòng: ' + (err.message || 'unknown'), '#94a3b8');
         return;
@@ -2682,7 +2677,7 @@
   function broadcastNetworkSync(dt) {
     if (!gameState.started) return;
     mp.syncTimer += dt;
-    if (mp.syncTimer < 0.045) return; // ~22 lần/giây
+    if (mp.syncTimer < 0.1) return; // ~10 lần/giây — đủ cho P2P, giảm tải
     mp.syncTimer = 0;
 
     // Gửi trạng thái nhân vật của mình cho tất cả
@@ -3315,10 +3310,10 @@
         ctx.fillStyle=m.isBoss?'rgba(251,191,36,.025)':'rgba(187,247,208,.018)';
         ctx.setLineDash([7,9]);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(m.homeX,m.homeY,m.arenaRadius||m.leashRange,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.setLineDash([]);ctx.restore();
       }
-      if(m.x<gameState.camera.x-100||m.x>gameState.camera.x+viewWidth+100||
-         m.y<gameState.camera.y-100||m.y>gameState.camera.y+viewHeight+100) continue;
+            if (m.x<gameState.camera.x-80||m.x>gameState.camera.x+viewWidth+80||
+         m.y<gameState.camera.y-80||m.y>gameState.camera.y+viewHeight+80) continue;
       ctx.save();
-      const pulse=1+Math.sin(gameState.time*3+(m.homeX||0)*.01)*.035;
+      const pulse=1+Math.sin(gameState.time*3+(m.homeX||0)*.01)*.025;
       ctx.translate(m.x,m.y);ctx.scale(pulse,pulse);
       const mglow=ctx.createRadialGradient(0,0,m.radius*.3,0,0,m.radius*2.1);
       mglow.addColorStop(0, m.isBoss?'rgba(255,225,120,.30)':'rgba(150,220,160,.16)');
@@ -4294,20 +4289,29 @@
     return _grassPattern;
   }
 
-  function drawVignette() {
+  // Vignette: pre-bake gradient, only rebuild on resize
+  let _vignetteGrad = null, _vignetteVW = 0, _vignetteVH = 0;
+  function ensureVignetteGrad() {
+    if (_vignetteGrad && _vignetteVW === viewWidth && _vignetteVH === viewHeight) return _vignetteGrad;
+    _vignetteVW = viewWidth; _vignetteVH = viewHeight;
     const g = ctx.createRadialGradient(viewWidth / 2, viewHeight / 2, Math.min(viewWidth, viewHeight) * 0.32,
                                        viewWidth / 2, viewHeight / 2, Math.max(viewWidth, viewHeight) * 0.75);
     g.addColorStop(0, 'rgba(0,0,0,0)');
     g.addColorStop(0.72, 'rgba(0,0,0,0.16)');
     g.addColorStop(1, 'rgba(0,0,0,0.55)');
-    ctx.fillStyle = g;
+    _vignetteGrad = g;
+    return g;
+  }
+  function drawVignette() {
+    ctx.fillStyle = ensureVignetteGrad();
     ctx.fillRect(0, 0, viewWidth, viewHeight);
   }
 
   function renderMapDecor() {
+    const cx = gameState.camera.x, cy = gameState.camera.y;
+    const left = cx - 50, right = cx + viewWidth + 50, top = cy - 50, bottom = cy + viewHeight + 50;
     for(const d of mapDecor) {
-      if(d.x<gameState.camera.x-50||d.x>gameState.camera.x+viewWidth+50||d.y<gameState.camera.y-50||d.y>gameState.camera.y+viewHeight+50) continue;
-      ctx.save();
+      if(d.x<left||d.x>right||d.y<top||d.y>bottom) continue;
       if(d.type==='tree') {
         ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(d.x+5,d.y+8,d.r*1.1,d.r*.65,0,0,Math.PI*2);ctx.fill();
         ctx.fillStyle='#594a35';ctx.fillRect(d.x-4,d.y-2,8,d.r*.9);
@@ -4317,7 +4321,6 @@
       } else if(d.type==='rock') {
         ctx.fillStyle=d.shade>.5?'#59665f':'#4d5a57';ctx.beginPath();ctx.arc(d.x,d.y,d.r*.8,0,Math.PI*2);ctx.fill();
       }
-      ctx.restore();
     }
   }
 
@@ -4485,9 +4488,7 @@
       ctx.beginPath(); ctx.ellipse(m.x, m.y + m.radius * 0.5, m.radius * 1.1, m.radius * 0.55, 0, 0, Math.PI * 2); ctx.fill();
       ctx.translate(m.x, m.y); ctx.rotate(m.angle);
       const mcol = m.caesarBoosted ? '#9b5de5' : (m.team === 'blue' ? '#3a86ff' : '#e63946');
-      const mgrad = ctx.createRadialGradient(-m.radius * 0.3, -m.radius * 0.3, m.radius * 0.2, 0, 0, m.radius);
-      mgrad.addColorStop(0, lightenColor(mcol, 45)); mgrad.addColorStop(1, mcol);
-      ctx.fillStyle = mgrad;
+      ctx.fillStyle = m.caesarBoosted ? '#9b5de5' : mcol;
       ctx.beginPath(); ctx.arc(0, 0, m.radius, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.restore();
@@ -4587,8 +4588,10 @@
       ctx.restore();
     }
 
-        // VFX kind-specific rendering
-    for (const v of skillVfx) {
+        // VFX: cap total active, skip if too many
+    let _skillVfxCap = 60;
+    for (let vi = 0; vi < Math.min(skillVfx.length, _skillVfxCap); vi++) {
+      const v = skillVfx[vi];
       const P = 1 - Math.max(0, v.life) / v.maxLife;
       ctx.save();
       ctx.globalAlpha = Math.max(0, (1 - P) * .9);
@@ -4601,7 +4604,7 @@
           ctx.moveTo(v.x1, v.y1);
           ctx.lineTo(v.x2, v.y2);
           ctx.stroke();
-          for (let i = 0; i < (v.particleCount || 0); i++) {
+          for (let i = 0; i < Math.min(v.particleCount || 0, 6); i++) {
             const t = (i + 1) / (v.particleCount || 1);
             const sx = v.x1 + (v.x2 - v.x1) * t + (Math.random() - 0.5) * r * 0.5;
             const sy = v.y1 + (v.y2 - v.y1) * t + (Math.random() - 0.5) * r * 0.5;
@@ -4626,7 +4629,7 @@
           ctx.lineTo(v.x2 - headLen * Math.cos(Math.atan2(dy, dx) + Math.PI / 6),
                      v.y2 - headLen * Math.sin(Math.atan2(dy, dx) + Math.PI / 6));
           ctx.stroke();
-          for (let i = 0; i < (v.particleCount || 0); i++) {
+          for (let i = 0; i < Math.min(v.particleCount || 0, 4); i++) {
             const t = (i + 1) / (v.particleCount || 1);
             const ax = v.x1 + (v.x2 - v.x1) * t;
             const ay = v.y1 + (v.y2 - v.y1) * t;
@@ -4651,7 +4654,7 @@
           ctx.beginPath(); ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2);
           ctx.fill();
           ctx.globalAlpha = 1;
-          for (let i = 0; i < (v.particleCount || 0); i++) {
+          for (let i = 0; i < Math.min(v.particleCount || 0, 10); i++) {
             const a = v.seed + (i * Math.PI * 2 / (v.particleCount || 1)) + P * 0.5;
             const dist = r * (0.5 + P * 0.5);
             const sx = dist * Math.cos(a);
@@ -4703,7 +4706,10 @@
       ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fill();
     }
 
-    for (const pt of particles) {
+    // Particles: cap total, skip when too many
+    let _particleCap = 150;
+    for (let pi = 0; pi < Math.min(particles.length, _particleCap); pi++) {
+      const pt = particles[pi];
       ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
       ctx.fillStyle = pt.color; ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2); ctx.fill();
     }
@@ -4718,12 +4724,15 @@
     ctx.globalAlpha = 1;
   }
 
+  // Minimap: only redraw when something changed (skip every other frame by default)
+  let _mmDirty = true, _mmLastTime = -1;
   function renderMinimap() {
     const mapSize = 180;
     const padX = viewWidth - mapSize - 14;
     const padY = 58;
     const scale = mapSize / WORLD.width;
 
+    // Always draw the static frame + background once per session (cheap enough)
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 12;
     ctx.fillStyle = 'rgba(11, 17, 26, 0.92)';
@@ -4735,20 +4744,26 @@
     const mmg = ctx.createLinearGradient(padX, padY, padX + mapSize, padY + mapSize);
     mmg.addColorStop(0, '#1b3327'); mmg.addColorStop(1, '#142a20');
     ctx.fillStyle = mmg; ctx.fillRect(padX, padY, mapSize, mapSize);
-    for (const s of structures) {
-      if (s.dead) continue;
-      ctx.fillStyle = s.team === 'blue' ? '#e2e8f0' : '#f43f5e';
-      ctx.beginPath(); ctx.arc(padX + s.x * scale, padY + s.y * scale, s.isNexus ? 5 : 3, 0, Math.PI * 2); ctx.fill();
-    }
-    for (const h of aiHeroes) {
-      if (h.dead) continue;
-      ctx.fillStyle = h.team === 'blue' ? '#60a5fa' : '#fb7185';
-      ctx.beginPath(); ctx.arc(padX + h.x * scale, padY + h.y * scale, 3.5, 0, Math.PI * 2); ctx.fill();
-    }
-    for (const rp of remotePlayers) {
-      if (!rp.dead && !(mp.mode === 'host' && rp.isHost)) {
-        ctx.fillStyle = rp.team === 'blue' ? '#e2e8f0' : '#f43f5e';
-        ctx.beginPath(); ctx.arc(padX + rp.x * scale, padY + rp.y * scale, 4.5, 0, Math.PI * 2); ctx.fill();
+
+    // Full redraw every 6 frames or when dirty
+    if (_mmDirty || (gameState.time - _mmLastTime > 0.1)) {
+      _mmLastTime = gameState.time;
+      _mmDirty = false;
+      for (const s of structures) {
+        if (s.dead) continue;
+        ctx.fillStyle = s.team === 'blue' ? '#e2e8f0' : '#f43f5e';
+        ctx.beginPath(); ctx.arc(padX + s.x * scale, padY + s.y * scale, s.isNexus ? 5 : 3, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const h of aiHeroes) {
+        if (h.dead) continue;
+        ctx.fillStyle = h.team === 'blue' ? '#60a5fa' : '#fb7185';
+        ctx.beginPath(); ctx.arc(padX + h.x * scale, padY + h.y * scale, 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const rp of remotePlayers) {
+        if (!rp.dead && !(mp.mode === 'host' && rp.isHost)) {
+          ctx.fillStyle = rp.team === 'blue' ? '#e2e8f0' : '#f43f5e';
+          ctx.beginPath(); ctx.arc(padX + rp.x * scale, padY + rp.y * scale, 4.5, 0, Math.PI * 2); ctx.fill();
+        }
       }
     }
     if (!player.dead) {
@@ -4760,36 +4775,64 @@
       ctx.restore();
     }
   }
+  function _markMinimapDirty() { _mmDirty = true; }
 
   function updateHUD() {
     const mins = Math.floor(gameState.time / 60).toString().padStart(2, '0');
     const secs = Math.floor(gameState.time % 60).toString().padStart(2, '0');
-    document.getElementById('matchTimer').textContent = `${mins}:${secs}`;
-    document.getElementById('goldDisplay').textContent = Math.floor(player.gold);
+    const timerText = `${mins}:${secs}`;
+    const timerEl = document.getElementById('matchTimer');
+    if (timerEl.textContent !== timerText) timerEl.textContent = timerText;
+    const goldVal = Math.floor(player.gold);
+    const goldEl = document.getElementById('goldDisplay');
+    if (goldEl.textContent != goldVal) goldEl.textContent = goldVal;
 
     const pRatio = Math.max(0, (player.hp / player.maxHp) * 100);
-    document.getElementById('playerHpFill').style.width = `${pRatio}%`;
-    document.getElementById('playerHpText').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
-    document.getElementById('playerStatsText').textContent = `CÔNG: ${Math.round(player.atk)} | GIÁP: ${Math.round(player.armor)}`;
-    document.getElementById('statRangeText').textContent = `Tầm đánh: ${player.atkRange}`;
-    document.getElementById('statSpeedText').textContent = `Tốc chạy: ${player.moveSpeed}`;
-    document.getElementById('statCritText').textContent = `Chí mạng: ${Math.round(player.critChance * 100)}%`;
-    document.getElementById('levelText').textContent = `LV.${player.level}`;
-    document.getElementById('xpText').textContent = `${Math.round(player.xp)}/${player.xpNext} XP`;
-    document.getElementById('xpFill').style.width = `${Math.min(100, player.xp / player.xpNext * 100)}%`;
-    document.getElementById('skillPointText').textContent = `Điểm: ${player.skillPoints}`;
+    const hpFillEl = document.getElementById('playerHpFill');
+    const hpW = `${pRatio}%`;
+    if (hpFillEl.style.width !== hpW) hpFillEl.style.width = hpW;
+    const hpText = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+    const hpTextEl = document.getElementById('playerHpText');
+    if (hpTextEl.textContent !== hpText) hpTextEl.textContent = hpText;
+    const statsText = `CÔNG: ${Math.round(player.atk)} | GIÁP: ${Math.round(player.armor)}`;
+    const statsEl = document.getElementById('playerStatsText');
+    if (statsEl.textContent !== statsText) statsEl.textContent = statsText;
+    const rangeText = `Tầm đánh: ${player.atkRange}`;
+    const rangeEl = document.getElementById('statRangeText');
+    if (rangeEl.textContent !== rangeText) rangeEl.textContent = rangeText;
+    const speedText = `Tốc chạy: ${player.moveSpeed}`;
+    const speedEl = document.getElementById('statSpeedText');
+    if (speedEl.textContent !== speedText) speedEl.textContent = speedText;
+    const critText = `Chí mạng: ${Math.round(player.critChance * 100)}%`;
+    const critEl = document.getElementById('statCritText');
+    if (critEl.textContent !== critText) critEl.textContent = critText;
+    const levelText = `LV.${player.level}`;
+    const levelEl = document.getElementById('levelText');
+    if (levelEl.textContent !== levelText) levelEl.textContent = levelText;
+    const xpText = `${Math.round(player.xp)}/${player.xpNext} XP`;
+    const xpTextEl = document.getElementById('xpText');
+    if (xpTextEl.textContent !== xpText) xpTextEl.textContent = xpText;
+    const xpW = `${Math.min(100, player.xp / player.xpNext * 100)}%`;
+    const xpFillEl = document.getElementById('xpFill');
+    if (xpFillEl.style.width !== xpW) xpFillEl.style.width = xpW;
+    const spText = `Điểm: ${player.skillPoints}`;
+    const spEl = document.getElementById('skillPointText');
+    if (spEl.textContent !== spText) spEl.textContent = spText;
 
     for (const k of ['q','e','r']) {
       const btn = document.getElementById(k==='q'?'btnQ':k==='e'?'btnE':'btnR');
-      btn.classList.toggle('can-upgrade', player.skillPoints > 0 && player.skills[k].unlocked && player.skills[k].rank < 3);
+      const canUpd = player.skillPoints > 0 && player.skills[k].unlocked && player.skills[k].rank < 3;
+      if (btn.classList.contains('can-upgrade') !== canUpd) btn.classList.toggle('can-upgrade', canUpd);
     }
     // === ALLAIN: hiển thị Q cường hóa trên nút Q ===
     const btnQ = document.getElementById('btnQ');
     if (player.heroKey === 'allain' && player.qEmpowered) {
-      btnQ.classList.add('q-empowered');
-      btnQ.style.border = '2px solid #cbd5e1';
-      btnQ.style.boxShadow = '0 0 15px #cbd5e1';
-    } else if (!player.qEmpowered && btnQ.classList.contains('q-empowered')) {
+      if (!btnQ.classList.contains('q-empowered')) {
+        btnQ.classList.add('q-empowered');
+        btnQ.style.border = '2px solid #cbd5e1';
+        btnQ.style.boxShadow = '0 0 15px #cbd5e1';
+      }
+    } else if (btnQ.classList.contains('q-empowered')) {
       btnQ.classList.remove('q-empowered');
       btnQ.style.border = '';
       btnQ.style.boxShadow = '';
@@ -4798,11 +4841,16 @@
     const tPanel = document.getElementById('targetPanel');
     const tgt = gameState.selectedTarget;
     if (tgt && !tgt.dead) {
-      tPanel.classList.add('active');
-      document.getElementById('targetName').textContent = tgt.name;
-      document.getElementById('targetHpFill').style.width = `${Math.max(0, (tgt.hp / tgt.maxHp) * 100)}%`;
-      document.getElementById('targetHpText').textContent = `${Math.ceil(tgt.hp)} / ${tgt.maxHp}`;
-    } else {
+      if (!tPanel.classList.contains('active')) tPanel.classList.add('active');
+      const tNameEl = document.getElementById('targetName');
+      if (tNameEl.textContent !== tgt.name) tNameEl.textContent = tgt.name;
+      const tHpW = `${Math.max(0, (tgt.hp / tgt.maxHp) * 100)}%`;
+      const tHpFillEl = document.getElementById('targetHpFill');
+      if (tHpFillEl.style.width !== tHpW) tHpFillEl.style.width = tHpW;
+      const tHpText = `${Math.ceil(tgt.hp)} / ${tgt.maxHp}`;
+      const tHpTextEl = document.getElementById('targetHpText');
+      if (tHpTextEl.textContent !== tHpText) tHpTextEl.textContent = tHpText;
+    } else if (tPanel.classList.contains('active')) {
       tPanel.classList.remove('active');
     }
 
@@ -4814,29 +4862,59 @@
     for (const s of skillPairs) {
       const btn = document.getElementById(s.id);
       const ov = document.getElementById(s.cdId);
-      if (s.val > 0.05) { btn.classList.add('on-cd'); ov.textContent = s.val.toFixed(1); }
-      else btn.classList.remove('on-cd');
+      if (s.val > 0.05) {
+        if (!btn.classList.contains('on-cd')) btn.classList.add('on-cd');
+        const cdText = s.val.toFixed(1);
+        if (ov.textContent !== cdText) ov.textContent = cdText;
+      } else if (btn.classList.contains('on-cd')) {
+        btn.classList.remove('on-cd');
+        if (ov.textContent !== '0.0') ov.textContent = '0.0';
+      }
     }
 
     const rBtn = document.getElementById('btnRecall'), rCd = document.getElementById('recallCd');
-    if (player.recallTimer > 0) { rBtn.classList.add('channeling'); rBtn.classList.remove('on-cd'); rCd.textContent = `${player.recallTimer.toFixed(1)}s`; }
-    else if (player.recallCooldown > 0.05) { rBtn.classList.remove('channeling'); rBtn.classList.add('on-cd'); rCd.textContent = `${Math.ceil(player.recallCooldown)}`; }
-    else { rBtn.classList.remove('channeling'); rBtn.classList.remove('on-cd'); }
+    if (player.recallTimer > 0) {
+      if (!rBtn.classList.contains('channeling')) rBtn.classList.add('channeling');
+      if (rBtn.classList.contains('on-cd')) rBtn.classList.remove('on-cd');
+      const rcText = `${player.recallTimer.toFixed(1)}s`;
+      if (rCd.textContent !== rcText) rCd.textContent = rcText;
+    } else if (player.recallCooldown > 0.05) {
+      if (rBtn.classList.contains('channeling')) rBtn.classList.remove('channeling');
+      if (!rBtn.classList.contains('on-cd')) rBtn.classList.add('on-cd');
+      const rcCeiling = `${Math.ceil(player.recallCooldown)}`;
+      if (rCd.textContent !== rcCeiling) rCd.textContent = rcCeiling;
+    } else {
+      if (rBtn.classList.contains('channeling')) rBtn.classList.remove('channeling');
+      if (rBtn.classList.contains('on-cd')) rBtn.classList.remove('on-cd');
+      if (rCd.textContent !== '') rCd.textContent = '';
+    }
 
     for (const slot of ['f','g']) {
       const cd = player.summoner?.[slot]?.cd || 0;
       const btn = document.getElementById(`btnSpell${slot.toUpperCase()}`), ov = document.getElementById(`spell${slot.toUpperCase()}Cd`);
-      if (cd > 0.05) { btn.classList.add('on-cd'); ov.textContent = `${Math.ceil(cd)}`; }
-      else btn.classList.remove('on-cd');
+      if (cd > 0.05) {
+        if (!btn.classList.contains('on-cd')) btn.classList.add('on-cd');
+        const cdCeil = `${Math.ceil(cd)}`;
+        if (ov.textContent !== cdCeil) ov.textContent = cdCeil;
+      } else if (btn.classList.contains('on-cd')) {
+        btn.classList.remove('on-cd');
+        if (ov.textContent !== '0') ov.textContent = '0';
+      }
     }
 
     const castBox = document.getElementById('castStatus');
     if (player.activeCast) {
       const def = HEROES[player.heroKey].skills[player.activeCast.key];
-      castBox.style.display = 'block';
-      document.getElementById('castStatusName').textContent = `Đang niệm ${def.name}: ${player.activeCast.remaining.toFixed(1)} giây`;
-      document.getElementById('castFill').style.width = `${Math.min(100,(1-player.activeCast.remaining/player.activeCast.total)*100)}%`;
-    } else castBox.style.display = 'none';
+      if (castBox.style.display !== 'block') castBox.style.display = 'block';
+      const csNameEl = document.getElementById('castStatusName');
+      const csText = `Đang niệm ${def.name}: ${player.activeCast.remaining.toFixed(1)} giây`;
+      if (csNameEl.textContent !== csText) csNameEl.textContent = csText;
+      const csW = `${Math.min(100,(1-player.activeCast.remaining/player.activeCast.total)*100)}%`;
+      const csFillEl = document.getElementById('castFill');
+      if (csFillEl.style.width !== csW) csFillEl.style.width = csW;
+    } else if (castBox.style.display !== 'none') {
+      castBox.style.display = 'none';
+    }
   }
 
   // ================= SỰ KIỆN BÀN PHÍM & CHUỘT =================
@@ -4982,12 +5060,16 @@
         if (gameState.waveTimer >= gameState.waveInterval) {
           gameState.waveTimer = 0;
           spawnMinionWavesAllLanes();
+          _markMinimapDirty();
         }
       }
 
       if (gameState.bannerTimer > 0) {
         gameState.bannerTimer -= dt;
-        if (gameState.bannerTimer <= 0) document.getElementById('bannerAnnounce').style.opacity = '0';
+        if (gameState.bannerTimer <= 0) {
+          const ba = document.getElementById('bannerAnnounce');
+          if (ba.style.opacity !== '0') ba.style.opacity = '0';
+        }
       }
 
       updatePlayer(dt);
@@ -4999,6 +5081,7 @@
       updateMonsters(dt);
       resolveUnitSeparations();
       broadcastNetworkSync(dt);
+      _markMinimapDirty();
     }
 
     // Update floating text life and remove expired
